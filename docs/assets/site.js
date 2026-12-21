@@ -13,7 +13,7 @@
   if (panel) {
     var tabs = panel.querySelectorAll('.pt');
     var views = panel.querySelectorAll('[data-view]');
-    var order = ['learn', 'review', 'discuss', 'log', 'set'];
+    var order = ['learn', 'review', 'discuss', 'announce', 'log', 'set'];
     var idx = 0;
     var touched = false;
 

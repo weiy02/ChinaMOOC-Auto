@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         中国大学MOOC-自动化
 // @namespace    https://github.com/weiy02/ChinaMOOC-Auto
-// @version      2.1.3
-// @description  中国大学MOOC/SPOC学生互评自动化：解析真实分值选最高分，评语“科技改变生活”，答题者不可见。支持停止、评分修复；课堂讨论自动回复（适配新版UI与SPOC，含页面DOM诊断）；随堂测验一键作答并提交（MOOC走课件接口、SPOC走dwr取答案，逐题比对填涂，单选/多选/判断/填空都支持）；自动学习（新版DOM导航：tab内容标签+章节/小节下拉模拟点击，SPOC走unitslist+j-up下拉；随堂测验自动作答提交后停留10秒、单元测验/考试不进入、富文本停留10秒自动跳）：从当前内容开始→视频从头播放→完成后进入本章下一个内容（文档每页1秒自动翻页，含新版缩略图阅读器；讨论自动回复；已看完的视频不重播；视频中弹出的题目默认直接拦截：不放行暂停、浮层一出现就收掉，视频一路播到底，拦不住时才自动作答并提交、答案优先取课件接口）。面板为暗色简约风格，只留按钮；标题栏「?」打开完整功能说明。
+// @version      2.2.0
+// @description  中国大学MOOC/SPOC学生互评自动化：解析真实分值选最高分，评语“科技改变生活”，答题者不可见。支持停止、评分修复；课堂讨论自动回复（适配新版UI与SPOC，含页面DOM诊断）；随堂测验一键作答并提交（MOOC走课件接口、SPOC走dwr取答案，逐题比对填涂，单选/多选/判断/填空都支持）；自动学习（新版DOM导航：tab内容标签+章节/小节下拉模拟点击，SPOC走unitslist+j-up下拉；随堂测验自动作答提交后停留10秒、单元测验/考试不进入、富文本停留10秒自动跳）：从当前内容开始→视频从头播放→完成后进入本章下一个内容（文档每页1秒自动翻页，含新版缩略图阅读器；讨论自动回复；已看完的视频不重播；视频中弹出的题目默认直接拦截：不放行暂停、浮层一出现就收掉，视频一路播到底，拦不住时才自动作答并提交、答案优先取课件接口）。面板为暗色简约风格，只留按钮；标题栏「?」打开完整功能说明；面板新增「公告」页签：作者在 docs/announcements.json 发布的通知按时间保留、自动同步并缓存在本地，未读标蓝点。
 // @author       weiy02
 // @match        *://www.icourse163.org/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=icourse163.org
@@ -1935,6 +1935,8 @@
             if (el.classList.contains('mar-toggle')) continue;
             // 日志按钮同理：跑着的时候也需要能复制/清空/展开排查问题
             if (el.id === 'mar-log-copy' || el.id === 'mar-log-clear' || el.id === 'mar-log-expand') continue;
+            // 公告刷新与任务无关，随时可点
+            if (el.id === 'mar-announce-refresh') continue;
             // 问题反馈是 <a>，本来就不该被任务状态锁住（出问题时正是要反馈）
             if (el.id === 'mar-feedback') continue;
             // 官网链接同理：什么时候都能点，和任务状态无关
@@ -1993,13 +1995,20 @@
             '#mar-head-actions .mar-head-link:hover { background: rgba(255, 255, 255, 0.08); color: #ededed; }',
             '#mar-tabs { display: flex; gap: 2px; padding: 8px 8px 0; }',
             '.mar-tab {',
-            '  flex: 1; padding: 6px 2px; border: 0; border-radius: 6px;',
+            '  flex: 1; position: relative; padding: 6px 2px; border: 0; border-radius: 6px;',
             '  background: transparent; color: #8a8a90;',
             '  font-family: inherit; font-size: 11.5px; font-weight: 500;',
             '  cursor: pointer; transition: background 0.15s ease, color 0.15s ease;',
             '}',
             '.mar-tab:hover:not(.mar-active) { color: #c4c4c8; background: rgba(255, 255, 255, 0.05); }',
             '.mar-tab.mar-active { color: #ffffff; background: rgba(255, 255, 255, 0.1); }',
+            '.mar-badge {',
+            '  position: absolute; top: 4px; right: 4px;',
+            '  width: 6px; height: 6px; border-radius: 50%;',
+            '  background: #3b82f6; box-shadow: 0 0 0 2px #18181b;',
+            '  display: none; pointer-events: none;',
+            '}',
+            '.mar-tab.mar-has-unread .mar-badge { display: block; }',
             '.mar-pane { display: none; flex-direction: column; gap: 6px; }',
             '.mar-pane.mar-active { display: flex; }',
             '#mar-body { padding: 8px; }',
@@ -2093,6 +2102,36 @@
             '}',
             '.mar-label { font-size: 11.5px; font-weight: 500; color: #a1a1aa; }',
             '.mar-hint { font-size: 10.5px; line-height: 1.5; color: #6b6b75; }',
+            // 公告页签：旧公告一直保留，按文件里的顺序从上到下排
+            '.mar-announce-box {',
+            '  max-height: 250px; overflow-y: auto;',
+            '  display: flex; flex-direction: column; gap: 6px;',
+            '}',
+            '.mar-announce-item {',
+            '  padding: 8px 9px; border-radius: 8px;',
+            '  background: rgba(255, 255, 255, 0.035);',
+            '  border: 1px solid rgba(255, 255, 255, 0.06);',
+            '  border-left: 2px solid transparent;',
+            '}',
+            '.mar-announce-item.mar-announce-new {',
+            '  border-left-color: #3b82f6;',
+            '  background: rgba(59, 130, 246, 0.08);',
+            '}',
+            '.mar-announce-head { display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; margin-bottom: 3px; }',
+            '.mar-announce-flag {',
+            '  flex: 0 0 auto; padding: 0 4px; border-radius: 4px;',
+            '  background: rgba(59, 130, 246, 0.2); color: #93c5fd;',
+            '  font-size: 10px; font-weight: 600; line-height: 1.5;',
+            '}',
+            '.mar-announce-title { font-size: 12px; font-weight: 600; color: #ededed; }',
+            '.mar-announce-ver {',
+            '  padding: 0 4px; border-radius: 4px;',
+            '  background: rgba(255, 255, 255, 0.08); color: #a1a1aa;',
+            '  font-size: 10px; line-height: 1.5; font-variant-numeric: tabular-nums;',
+            '}',
+            '.mar-announce-date { margin-left: auto; font-size: 10px; color: #6b6b75; font-variant-numeric: tabular-nums; }',
+            '.mar-announce-text { font-size: 11px; line-height: 1.6; color: #c4c4c8; white-space: pre-wrap; word-break: break-word; user-select: text; }',
+            '.mar-announce-empty { padding: 10px 4px; font-size: 11px; line-height: 1.6; color: #6b6b75; }',
             '.mar-seg { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: rgba(0, 0, 0, 0.35); }',
             '.mar-seg-btn {',
             '  flex: 1; padding: 5px 4px; border: 0; border-radius: 5px;',
@@ -2195,6 +2234,270 @@
         document.head.appendChild(style);
     }
 
+    // ===================== 公告 =====================
+    // 公告由作者在仓库 docs/announcements.json 里维护（数组，新增的写在最前面）。
+    // 用户脚本打开页面时拉取一次并缓存在 localStorage：
+    //   - 拉取失败（断网 / 站点访问不了）退回缓存，旧公告不会丢；
+    //   - 已读 id 存本地，未读公告在「公告」页签右上角显示蓝点；
+    //   - 页签里按文件顺序展示全部公告，旧公告永久保留、可随时回看。
+    var ANNOUNCE = {
+        // 主渠道走 GitHub Pages；拿不到再退到 raw.githubusercontent.com
+        URLS: [
+            'https://weiy02.github.io/ChinaMOOC-Auto/announcements.json',
+            'https://raw.githubusercontent.com/weiy02/ChinaMOOC-Auto/main/docs/announcements.json',
+        ],
+        KEY_CACHE: 'mar.announce.cache',
+        KEY_READ: 'mar.announce.read',
+        FETCH_TIMEOUT: 8000,
+        MAX_ITEMS: 100,
+        MAX_READ: 300,
+    };
+
+    var announceState = {
+        list: [],
+        fetchedAt: 0,
+        loading: false,
+        stale: false,
+        newlySeen: {},
+    };
+
+    // 兼容三种写法：直接数组 / { announcements: [...] } / { list: [...] }
+    // 结构不合法返回 null（调用方据此保留旧缓存，而不是清空）
+    function normalizeAnnouncements(raw) {
+        var arr = null;
+        if (Object.prototype.toString.call(raw) === '[object Array]') arr = raw;
+        else if (raw && Object.prototype.toString.call(raw.announcements) === '[object Array]') arr = raw.announcements;
+        else if (raw && Object.prototype.toString.call(raw.list) === '[object Array]') arr = raw.list;
+        if (!arr) return null;
+        var out = [];
+        for (var i = 0; i < arr.length && out.length < ANNOUNCE.MAX_ITEMS; i++) {
+            var it = arr[i];
+            if (!it || typeof it !== 'object') continue;
+            var title = String(it.title === undefined || it.title === null ? '' : it.title).trim();
+            var rawContent = it.content !== undefined && it.content !== null ? it.content : it.text;
+            var content = String(rawContent === undefined || rawContent === null ? '' : rawContent).trim();
+            if (!title && !content) continue;
+            var date = String(it.date === undefined || it.date === null ? '' : it.date).trim();
+            var id = String(it.id === undefined || it.id === null ? '' : it.id).trim();
+            // 没写 id 就用「日期 + 标题/正文开头」兜底，保证已读状态能对上
+            if (!id) id = (date || 'announce') + '|' + (title || content.slice(0, 24));
+            out.push({
+                id: id,
+                date: date,
+                title: title,
+                content: content,
+                version: String(it.version === undefined || it.version === null ? '' : it.version).trim(),
+                pinned: !!it.pinned,
+            });
+        }
+        // pinned 的排最前，其余严格保持文件顺序
+        var pinned = [], normal = [];
+        for (var j = 0; j < out.length; j++) {
+            if (out[j].pinned) pinned.push(out[j]); else normal.push(out[j]);
+        }
+        return pinned.concat(normal);
+    }
+
+    function loadAnnounceCache() {
+        var cached = readStore(ANNOUNCE.KEY_CACHE, null);
+        if (!cached || !cached.list) return;
+        var list = normalizeAnnouncements(cached.list);
+        if (list) {
+            announceState.list = list;
+            announceState.fetchedAt = cached.fetchedAt || 0;
+        }
+    }
+
+    function saveAnnounceCache() {
+        writeStore(ANNOUNCE.KEY_CACHE, { fetchedAt: announceState.fetchedAt, list: announceState.list });
+    }
+
+    function getAnnounceReadIds() {
+        var ids = readStore(ANNOUNCE.KEY_READ, []);
+        return Object.prototype.toString.call(ids) === '[object Array]' ? ids : [];
+    }
+
+    function unreadAnnouncementIds() {
+        var read = getAnnounceReadIds();
+        var seen = {};
+        for (var i = 0; i < read.length; i++) seen[read[i]] = true;
+        var out = [];
+        for (var j = 0; j < announceState.list.length; j++) {
+            if (!seen[announceState.list[j].id]) out.push(announceState.list[j].id);
+        }
+        return out;
+    }
+
+    function markAnnouncementsRead(ids) {
+        if (!ids || !ids.length) return;
+        var read = getAnnounceReadIds();
+        for (var i = 0; i < ids.length; i++) read.push(ids[i]);
+        // 从后往前去重，只保留最近的 MAX_READ 个
+        var seen = {}, dedup = [];
+        for (var j = read.length - 1; j >= 0; j--) {
+            if (seen[read[j]]) continue;
+            seen[read[j]] = true;
+            dedup.unshift(read[j]);
+        }
+        if (dedup.length > ANNOUNCE.MAX_READ) dedup = dedup.slice(dedup.length - ANNOUNCE.MAX_READ);
+        writeStore(ANNOUNCE.KEY_READ, dedup);
+    }
+
+    function isAnnouncePaneActive() {
+        var pane = document.querySelector('#mooc-auto-review-panel .mar-pane[data-pane="announce"]');
+        return !!(pane && pane.classList.contains('mar-active'));
+    }
+
+    // 把当前未读标为已读，并记下这一轮要打「新」标记的 id
+    function consumeAnnounceUnread() {
+        var unread = unreadAnnouncementIds();
+        if (!unread.length) return;
+        var map = {};
+        for (var i = 0; i < unread.length; i++) map[unread[i]] = true;
+        announceState.newlySeen = map;
+        markAnnouncementsRead(unread);
+    }
+
+    function updateAnnounceBadge() {
+        var tab = document.querySelector('#mooc-auto-review-panel .mar-tab[data-tab="announce"]');
+        if (!tab) return;
+        var n = unreadAnnouncementIds().length;
+        if (n > 0) {
+            tab.classList.add('mar-has-unread');
+            tab.title = n + ' 条未读公告';
+        } else {
+            tab.classList.remove('mar-has-unread');
+            tab.title = '公告';
+        }
+    }
+
+    function renderAnnouncements() {
+        var box = document.getElementById('mar-announce-box');
+        if (!box) return;
+        var stateEl = document.getElementById('mar-announce-state');
+        var list = announceState.list;
+        if (!list.length) {
+            if (announceState.loading) {
+                box.innerHTML = '<div class="mar-announce-empty">正在加载公告…</div>';
+            } else if (announceState.stale) {
+                box.innerHTML = '<div class="mar-announce-empty">公告加载失败，请点下方「刷新公告」重试。</div>';
+            } else {
+                box.innerHTML = '<div class="mar-announce-empty">暂无公告</div>';
+            }
+        } else {
+            var html = [];
+            for (var i = 0; i < list.length; i++) {
+                var it = list[i];
+                var isNew = !!announceState.newlySeen[it.id];
+                html.push('<div class="mar-announce-item' + (isNew ? ' mar-announce-new' : '') + '">');
+                html.push('<div class="mar-announce-head">');
+                if (isNew) html.push('<span class="mar-announce-flag">新</span>');
+                if (it.title) html.push('<span class="mar-announce-title">' + escHtml(it.title) + '</span>');
+                if (it.version) html.push('<span class="mar-announce-ver">' + escHtml(it.version) + '</span>');
+                if (it.date) html.push('<span class="mar-announce-date">' + escHtml(it.date) + '</span>');
+                html.push('</div>');
+                if (it.content) html.push('<div class="mar-announce-text">' + escHtml(it.content) + '</div>');
+                html.push('</div>');
+            }
+            box.innerHTML = html.join('');
+        }
+        if (stateEl) {
+            stateEl.textContent = (announceState.stale && list.length)
+                ? '暂时连不上公告源，显示上次同步的公告'
+                : '';
+        }
+        updateAnnounceBadge();
+    }
+
+    function fetchAnnouncementText(url) {
+        return new Promise(function (resolve, reject) {
+            var done = false;
+            var ctrl = null;
+            try { if (typeof AbortController !== 'undefined') ctrl = new AbortController(); } catch (e) {}
+            var timer = setTimeout(function () {
+                if (done) return;
+                done = true;
+                if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+                reject(new Error('请求超时'));
+            }, ANNOUNCE.FETCH_TIMEOUT);
+            var opts = { cache: 'no-store', credentials: 'omit', headers: { 'Accept': 'application/json' } };
+            if (ctrl) opts.signal = ctrl.signal;
+            fetch(url, opts).then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.text();
+            }).then(function (text) {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                resolve(text);
+            }).catch(function (err) {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                reject(err);
+            });
+        });
+    }
+
+    // 依次尝试各个地址，任一成功即返回；全部失败才 reject
+    function fetchAnnouncements() {
+        var idx = 0;
+        function tryNext(lastErr) {
+            if (idx >= ANNOUNCE.URLS.length) return Promise.reject(lastErr || new Error('没有可用的公告地址'));
+            var url = ANNOUNCE.URLS[idx++];
+            return fetchAnnouncementText(url).then(function (text) {
+                var raw;
+                try {
+                    raw = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
+                } catch (e) {
+                    throw new Error('公告格式不是合法 JSON');
+                }
+                var list = normalizeAnnouncements(raw);
+                if (!list) throw new Error('公告数据缺少 announcements 数组');
+                return list;
+            }).catch(function (err) {
+                return tryNext(err);
+            });
+        }
+        return tryNext(null);
+    }
+
+    function refreshAnnouncements(manual) {
+        if (announceState.loading) return;
+        announceState.loading = true;
+        if (manual) updateStatus('正在刷新公告…');
+        renderAnnouncements();
+        fetchAnnouncements().then(function (list) {
+            announceState.loading = false;
+            announceState.stale = false;
+            announceState.list = list;
+            announceState.fetchedAt = Date.now();
+            saveAnnounceCache();
+            logDebug('announce', '公告已同步：' + list.length + ' 条');
+            if (isAnnouncePaneActive()) consumeAnnounceUnread();
+            renderAnnouncements();
+            if (manual) updateStatus('公告已刷新：共 ' + list.length + ' 条');
+        }).catch(function (err) {
+            announceState.loading = false;
+            announceState.stale = true;
+            var msg = err && err.message ? err.message : String(err);
+            logDebug('announce', '公告同步失败：' + msg);
+            renderAnnouncements();
+            if (manual) updateStatus('公告刷新失败：' + msg);
+        });
+    }
+
+    function onAnnounceTabShown() {
+        if (isAnnouncePaneActive()) consumeAnnounceUnread();
+        renderAnnouncements();
+    }
+
+    function initAnnouncements() {
+        loadAnnounceCache();
+        renderAnnouncements();
+        refreshAnnouncements(false);
+    }
+
     // ===================== 悬浮窗 UI =====================
     // 选项卡名 → 视图。切选项卡只是换 .mar-pane 的显示，不动任何任务状态，
     // 所以任务跑着的时候切走再切回来不会打断它。
@@ -2214,6 +2517,8 @@
             if (p.getAttribute('data-pane') === name) p.classList.add('mar-active');
             else p.classList.remove('mar-active');
         }
+        // 切到「公告」：当前未读标为已读（本轮高亮显示「新」），并刷新列表
+        if (name === 'announce') onAnnounceTabShown();
     }
 
     // 把存储里的「内容来源」同步到设置页的高亮，以及讨论页上的那行说明
@@ -2279,6 +2584,12 @@
         '<li><b>单元测验 / 作业 / 考试</b>：不进入。</li>',
         '<li><b>视频中弹题</b>：默认<b>直接拦截</b>——不让视频暂停、浮层一冒出来就收掉，视频一路播到底；实在拦不住（浮层包着播放器）时才自动作答并提交，答案优先取课件接口里的正确答案，取不到才退化为顺位作答。<b>设置</b>页签可关掉拦截退回纯自动作答。</li>',
         '<li>右下角<b>【下一节】</b>随时可点，立即跳到下一个内容。</li>',
+        '</ul>',
+        '<h4>公告</h4>',
+        '<ul>',
+        '<li>作者发布的通知按时间保留在「公告」页签，新公告会在页签右上角显示蓝点，点开即标为已读。</li>',
+        '<li>打开页面时自动同步并缓存在本地；断网或拉取失败时，仍显示上次同步的公告。</li>',
+        '<li>「刷新公告」可手动重新拉取。</li>',
         '</ul>',
         '<h4>日志与诊断</h4>',
         '<ul>',
@@ -2350,6 +2661,7 @@
             '    <button class="mar-tab" data-tab="auto">学习</button>',
             '    <button class="mar-tab" data-tab="review">互评</button>',
             '    <button class="mar-tab" data-tab="discuss">讨论</button>',
+            '    <button class="mar-tab" data-tab="announce">公告<span class="mar-badge"></span></button>',
             '    <button class="mar-tab" data-tab="log">日志</button>',
             '    <button class="mar-tab" data-tab="settings">设置</button>',
             '  </div>',
@@ -2371,6 +2683,11 @@
             '      <button id="mar-learn-start" class="mar-btn">开始自动学习（当前章）</button>',
             '      <button id="mar-lesson-quiz" class="mar-btn">随堂测验：一键完成并提交</button>',
             '      <button id="mar-learn-probe" class="mar-btn">页面 DOM 诊断</button>',
+            '    </div>',
+            '    <div class="mar-pane" data-pane="announce">',
+            '      <div id="mar-announce-box" class="mar-announce-box"><div class="mar-announce-empty">正在加载公告…</div></div>',
+            '      <div id="mar-announce-state" class="mar-hint"></div>',
+            '      <button id="mar-announce-refresh" class="mar-btn">刷新公告</button>',
             '    </div>',
             '    <div class="mar-pane" data-pane="log">',
             '      <div style="display:flex;gap:6px;">',
@@ -2501,6 +2818,11 @@
         if (logExpand) logExpand.addEventListener('click', openLogOverlay);
         var logTab = document.querySelector('.mar-tab[data-tab="log"]');
         if (logTab) logTab.addEventListener('click', function () { setTimeout(refreshLogBox, 30); });
+
+        // 公告页签：刷新按钮 + 初始化（读缓存立即显示，再后台拉取最新）
+        var announceRefresh = document.getElementById('mar-announce-refresh');
+        if (announceRefresh) announceRefresh.addEventListener('click', function () { refreshAnnouncements(true); });
+        initAnnouncements();
 
         // 视频倍速滑块：拖动即落盘，视频在播的话立即生效
         var rateInput = document.getElementById('mar-video-rate');
@@ -3123,6 +3445,8 @@
             var el = cands[i];
             if (!isVisible(el)) continue;
             if (el.closest && el.closest('#mooc-auto-review-panel, #mar-probe-overlay, #mar-help-overlay, #mar-log-overlay')) continue;
+            // 顶栏 / 搜索区 / 页脚里的容器不是题块
+            if (lqInPageChrome(el)) continue;
             // 富文本只认「像填空」的那种，且不能在讨论/评论区里（否则回复框会算成一道题）
             if (!el.querySelector(inputSel) && !lqHasBlankEditor(el)) continue;
             // 讨论/评论区的富文本编辑器不是题块
@@ -3175,6 +3499,23 @@
             out.push(node);
         }
         return lqKeepInnermost(withBlankBlocks(out, root));
+    }
+
+    // 去掉「长在站点页面框里的假题块」——最典型的就是顶栏搜索框。
+    // SPOC 没有 LessonQuizUnit 那种容器，认题时整页兜底扫，搜索框很容易混进来：
+    // 一旦多出这一道，题块数永远比答案多一个，整卷就卡在「不提交」。
+    // 认题环节已经拦过一轮，这里再拦一轮兜住类名千奇百怪的版式。
+    function lqDropChromeBlocks(blocks) {
+        var out = [];
+        if (!blocks) return out;
+        for (var i = 0; i < blocks.length; i++) {
+            if (lqInPageChrome(blocks[i])) continue;
+            out.push(blocks[i]);
+        }
+        if (out.length !== blocks.length) {
+            logDebug('quiz', '忽略 ' + (blocks.length - out.length) + ' 个长在页面框里（顶栏/搜索区/导航）的假题块');
+        }
+        return out;
     }
 
     // 把「纯填空块」并进已有题块列表。
@@ -3361,10 +3702,66 @@
 
     var LQ_BLANK_SEL = 'textarea, input, [contenteditable="true"]';
 
+    // 站点自己的「页面框」：顶部搜索框、导航条、页脚。这些地方也有 input，
+    // 但它们不是题目。SPOC 认填空时是整页兜底扫的（没有 LessonQuizUnit 那种容器可收敛），
+    // 顶部那个搜索框就会被当成一道填空题——题干正好是框里/框边的搜索关键词，
+    // 于是题块数比答案多一个，整卷卡死在「有 1 题没匹配上答案 → 为免交白卷不提交」，
+    // 明明下面 4 道题全填好了也交不上去。
+    var LQ_CHROME_SEL = [
+        'header', 'nav', 'footer', '[role="search"]', '[role="searchbox"]', '[role="banner"]',
+        '[role="navigation"]', 'form[action*="search"]',
+        '[class*="search"]', '[class*="Search"]', '[class*="navBar"]', '[class*="navbar"]',
+        '[class*="topBar"]', '[class*="topbar"]', '[class*="globalHeader"]', '[class*="siteHeader"]',
+        '[class*="pageHeader"]', '[class*="headSearch"]', '[id*="g-header"]', '#g-header',
+        '[class*="m-nav"]', '#nav'
+    ].join(', ');
+
+    // 真题目容器：落在这些里面的输入框一律不按「页面框」处理——
+    // 有些答题页把整块内容套在 main / 带 header 类名的容器里，别错杀真题目。
+    var LQ_QUESTIONISH_SEL = [
+        'article', 'fieldset', '.m-choiceQuestion', '.m-fillblankQuestion', '.j-questionItem',
+        '[class*="question"]', '[class*="Question"]', '[class*="fillblank"]', '[class*="fillBlank"]',
+        '[class*="blankItem"]', '[class*="lessonQuiz"]', '[class*="LessonQuiz"]',
+        '[class*="quiz-unit"]', '[class*="quizUnit"]'
+    ].join(', ');
+
+    // 这个节点是不是长在站点页面框里（顶栏 / 导航 / 搜索区 / 页脚）
+    function lqInPageChrome(el) {
+        if (!el || !el.closest) return false;
+        try {
+            if (el.closest(LQ_QUESTIONISH_SEL)) return false;
+            var hit = el.closest(LQ_CHROME_SEL);
+            if (!hit) return false;
+            // header / nav / footer 这三个标签卡片自己也会用（题目块常有一层 <header>
+            // 装题号），所以只认「贴着 body 的那一个」——往上 2 层内就到 body 才算站点框，
+            // 深埋在内容里的卡片头不算，免得把真填空题连人带题一起排掉。
+            if (/^(HEADER|NAV|FOOTER)$/.test(hit.tagName)) {
+                var up = 0, p = hit.parentElement;
+                while (p && p !== document.body && up < 5) { p = p.parentElement; up++; }
+                return up <= 2;
+            }
+            return true;
+        } catch (e) { return false; }
+    }
+
+    // 搜索框本身的特征：type=search / role=searchbox / 属性里带 search、搜索、关键词
+    function lqLooksLikeSearchField(el) {
+        if (!el || !el.getAttribute) return false;
+        var ty = String(el.getAttribute('type') || '').toLowerCase();
+        if (ty === 'search') return true;
+        if (String(el.getAttribute('role') || '').toLowerCase() === 'searchbox') return true;
+        var hint = [el.id || '', el.name || '', String(el.className || ''),
+            el.getAttribute('placeholder') || '', el.getAttribute('data-placeholder') || ''].join(' ');
+        return /search|keyword|query|搜索|关键词|课程名|请输入课程/i.test(hint);
+    }
+
     // 这个输入框能不能填（排除单选/多选/隐藏/按钮类）
     function lqIsFillable(el) {
         if (!el || !isVisible(el)) return false;
         if (el.disabled || el.readOnly) return false;
+        // 顶部搜索框 / 导航里的输入框不是填空框：SPOC 整页兜底时它们会混进来，
+        // 多算一题就等于整卷永远差一题，永远不提交。
+        if (lqLooksLikeSearchField(el) || lqInPageChrome(el)) return false;
         var tag = el.tagName;
         if (tag === 'TEXTAREA') return true;
         if (tag === 'INPUT') {
@@ -3462,6 +3859,8 @@
     // 且有题干文字」的祖先。爬过头会把整卷当成一题，所以带长度与数量上限。
     function lqBlankHost(field, root) {
         if (!field) return null;
+        // 顶栏搜索框 / 导航里的输入框：压根不该有「题主」这一说
+        if (lqInPageChrome(field) || lqLooksLikeSearchField(field)) return null;
         var host = null;
         try {
             host = field.closest('article, fieldset, .m-fillblankQuestion, .m-choiceQuestion, ' +
@@ -3471,12 +3870,12 @@
         if (host && host !== root && host !== document.body) {
             var ht = cleanText(host.textContent || '');
             // 容器太大（超过 600 字）说明爬到了整卷/整节，退回逐框爬
-            if (ht.length >= 4 && ht.length <= 600) return host;
+            if (ht.length >= 4 && ht.length <= 600 && !lqInPageChrome(host)) return host;
         }
         var node = field.parentElement, hops = 0;
         while (node && hops < 6 && node !== root) {
             if (node.querySelectorAll(LQ_BLANK_SEL).length > 1) break;
-            if (cleanText(node.textContent || '').length >= 4) return node;
+            if (cleanText(node.textContent || '').length >= 4 && !lqInPageChrome(node)) return node;
             node = node.parentElement;
             hops++;
         }
@@ -4045,7 +4444,7 @@
         }
 
         var scope = lqScope();
-        var blocks = lqBlocks(scope);
+        var blocks = lqDropChromeBlocks(lqBlocks(scope));
         if (blocks.length === 0) {
             updateStatus('⚠️ 没检测到随堂测验题目：请先进入小节里的「测试」标签再点我');
             return { ok: false, submitted: false, reason: 'no-blocks' };
@@ -4059,7 +4458,7 @@
             realClick(re);
             await sleep(1500);
             scope = lqScope();
-            blocks = lqBlocks(scope);
+            blocks = lqDropChromeBlocks(lqBlocks(scope));
             if (blocks.length === 0) {
                 updateStatus('❌ 重新答题后没找到题目区块，已停止（未提交）');
                 return { ok: false, submitted: false, reason: 'no-blocks' };

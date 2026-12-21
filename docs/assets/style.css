@@ -712,33 +712,6 @@ details p { margin: 0 0 16px; font-size: 14.5px; color: var(--ink-2); }
 .timeline h3 { margin: 0 0 7px; font-size: 16px; color: var(--ink); }
 .timeline p { margin: 0; font-size: 14.5px; color: var(--ink-2); }
 
-/* ================= final cta ================= */
-
-.final-cta {
-  position: relative;
-  padding: 100px 0 108px;
-  text-align: center;
-  overflow: hidden;
-}
-.final-cta .wrap {
-  position: relative;
-  border-radius: 32px;
-  border: 1px solid var(--stroke);
-  background: var(--glass-2);
-  backdrop-filter: blur(30px) saturate(1.7);
-  -webkit-backdrop-filter: blur(30px) saturate(1.7);
-  box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  padding-top: 64px;
-  padding-bottom: 64px;
-}
-.final-cta h2 {
-  font-size: clamp(26px, 3.4vw, 38px);
-  margin: 0 0 12px;
-  letter-spacing: -0.03em;
-  color: var(--ink);
-}
-.final-cta p { color: var(--ink-2); margin: 0 0 32px; }
-
 /* ================= footer ================= */
 
 .site-footer {
@@ -1077,7 +1050,6 @@ details p { margin: 0 0 16px; font-size: 14.5px; color: var(--ink-2); }
   .doc-head { padding: 42px 0 34px; }
   .doc-sec { padding-bottom: 38px; margin-bottom: 34px; }
   .shot-ph { min-height: 160px; }
-  .final-cta .wrap { padding-top: 48px; padding-bottom: 48px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
