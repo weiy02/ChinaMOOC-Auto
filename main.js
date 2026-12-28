@@ -361,9 +361,7 @@
     }
 
     // ===================== 页面类型判定 =====================
-    // 互评逻辑在答题页上是危险的：rateCurrentAssignment 会把页面上所有 radio 按
-    // “分值最高”分组选中——在测验页那就是错答案，紧接着 submitCurrent 会把它提交。
-    // 因此互评只在【明确解析出评分列表、且不在答题路由上】时才允许运行：宁可漏跑，不可误跑。
+    // 互评详情页单独核验评分区，列表页沿用路由和题目检查。
     function detectPageType() {
         var href = location.href;
         if (PAGE_CONFIG.examUrl.test(href)) return 'exam';
@@ -374,20 +372,60 @@
         return 'unknown';
     }
 
-    function assertReviewPage() {
-        var type = detectPageType();
-        if (type === 'quiz' || type === 'exam' || type === 'question') {
-            updateStatus('⚠️ 当前是答题页面，互评功能已禁用（避免把题目选项当成分数选中）');
+    function reviewDetail() {
+        if (PAGE_CONFIG.examUrl.test(location.href) || /quizObject|quizIndex|testObject|\/learn\/(?:quiz|test)/i.test(location.href)) return null;
+        var radios = Array.from(document.querySelectorAll('input[type="radio"]')).filter(isVisible);
+        if (!radios.length || radios.some(function(r){return r.matches(':disabled');})) return null;
+        var groups = [], roots = new Set(), seen = new Set();
+        function compact(el){return (el.innerText || el.textContent || '').replace(/\s/g,'');}
+        function score(r){
+            var label = r.labels && r.labels[0];
+            var parent = r.parentElement;
+            var texts = [label && compact(label), r.nextSibling && r.nextSibling.textContent,
+                parent.querySelectorAll('input').length === 1 && compact(parent)];
+            for (var t of texts) {
+                var m = t && t.replace(/\s/g,'').match(/^[（(]?(\d+(?:\.\d+)?)分[)）]?$/);
+                if (m) return Number(m[1]);
+            }
+            return NaN;
+        }
+        for (var r of radios) {
+            if (seen.has(r)) continue;
+            var area = r.parentElement, match = null;
+            while (area && area !== document.body) {
+                match = compact(area).match(/请给予评分[：:]?[（(]?满分[：:]?(\d+(?:\.\d+)?)分/);
+                if (match) break;
+                area = area.parentElement;
+            }
+            if (!match || !area || area===document.body) return null;
+            var root = area;
+            while (root && root !== document.body && !/互评模块.*得分指导/.test(compact(root))) root=root.parentElement;
+            if (!root || root===document.body || root.querySelectorAll('input[type="checkbox"]:not(:disabled)').length &&
+                Array.from(root.querySelectorAll('input[type="checkbox"]')).some(function(c){return isVisible(c) && !/公开|可见/.test(compact(c.parentElement));})) return null;
+            var items = radios.filter(function(x){return area.contains(x);});
+            var scores = items.map(score), max = Number(match[1]);
+            if (items.length < 2 || new Set(scores).size !== items.length || !scores.includes(0) ||
+                Math.max.apply(null,scores) !== max || items.some(function(x){return x.name!==r.name || seen.has(x);})) return null;
+            items.forEach(function(x){seen.add(x);});
+            roots.add(root);
+            groups.push({best:items[scores.indexOf(max)]});
+        }
+        return {groups:groups,roots:Array.from(roots)};
+    }
+
+    function assertReviewPage(mode) {
+        if (mode !== 'list') {
+            if (reviewDetail()) return true;
+            updateStatus('⚠️ 未确认可用的互评评分区，请检查评分提示、分值及是否有其他题目选项');
             return false;
         }
-        var list = parseScoreList();
-        if (!list || list.items.length === 0) {
-            updateStatus('⚠️ 未检测到互评列表，互评功能不在此页面运行');
+        if (reviewDetail()) { updateStatus('请返回互评列表再使用评分修复'); return false; }
+        if (detectPageType() !== 'unknown' || !parseScoreList()?.items?.length) {
+            updateStatus('⚠️ 未确认互评列表，已停止');
             return false;
         }
         return true;
     }
-
     // ===================== 分值解析 =====================
     function parseScoreFromText(text) {
         if (!text) return null;
@@ -466,77 +504,71 @@
 
     // ===================== 评分主逻辑 =====================
     async function rateCurrentAssignment() {
-        var rated = 0;
-
-        var allRadios = Array.prototype.slice.call(document.querySelectorAll('input[type="radio"]'));
-        if (allRadios.length > 0) {
-            var groups = new Map();
-            allRadios.forEach(function (r) {
-                var key = r.name || '__ungrouped__';
-                if (!groups.has(key)) groups.set(key, []);
-                groups.get(key).push(r);
-            });
-            var it = groups.values(), g = it.next();
-            while (!g.done) {
-                var group = g.value, best = null, bestScore = -Infinity;
-                for (var i = 0; i < group.length; i++) {
-                    var s = getScoreFromRadio(group[i]);
-                    if (s !== null && !isNaN(s) && s > bestScore) { bestScore = s; best = group[i]; }
-                }
-                if (!best && group.length > 0) best = group[group.length - 1];
-                if (best) { selectRadio(best); rated++; await sleep(CONFIG.DELAY_AFTER_CLICK); }
-                g = it.next();
+        var page = reviewDetail(), url = location.href;
+        if (!page) return {success:false,error:'未确认互评评分区，已停止'};
+        var targets = page.groups.map(function(g){return g.best;});
+        for (var best of targets) {
+            if (location.href !== url || !best.isConnected || !isVisible(best) || best.disabled)
+                return {success:false,error:'评分区已变化'};
+            if (!best.checked) selectRadio(best);
+            await sleep(CONFIG.DELAY_AFTER_CLICK);
+        }
+        for (var root of page.roots) {
+            for (var cb of root.querySelectorAll('input[type="checkbox"]')) {
+                if (isVisible(cb) && cb.checked && !cb.disabled && /可见|公开/.test((cb.closest('label') || cb.parentElement).textContent)) realClick(cb);
             }
         }
-
-        if (rated === 0) {
-            var areas = Array.prototype.slice.call(document.querySelectorAll('.s'));
-            if (areas.length === 0) {
-                areas = Array.prototype.slice.call(document.querySelectorAll('[class*="score"], [class*="rating"]'));
-            }
-            if (areas.length === 0) return { success: false, error: '未找到评分区域，请确认已进入互评页面' };
-
-            for (var a = 0; a < areas.length; a++) {
-                var area = areas[a];
-                var options = Array.prototype.slice.call(area.querySelectorAll('label, .option, [role="radio"]'));
-                if (options.length === 0) {
-                    options = Array.prototype.slice.call(area.querySelectorAll('span, div'))
-                        .filter(function (el) { return el.children.length === 0 && /\d/.test(el.textContent || ''); });
-                }
-                options = options.filter(function (el) {
-                    return !options.some(function (other) { return other !== el && other.contains(el); });
+        var fields = new Set();
+        for (var target of targets) {
+            var scope = target.parentElement, found = false;
+            while (scope && scope !== document.body) {
+                var candidates = Array.from(scope.querySelectorAll('textarea,input[type="text"],input:not([type]),[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]')).filter(function(el){
+                    if (!isVisible(el) || el.matches(':disabled') || el.readOnly || el.getAttribute('aria-disabled') === 'true' ||
+                        !(target.compareDocumentPosition(el) & 4)) return false;
+                    var range = document.createRange();
+                    range.setStartAfter(target);
+                    range.setEndBefore(el);
+                    var before = range.toString().replace(/\s/g,'');
+                    if (/请给予评分|互评模块/.test(before)) return false;
+                    var hints = [el.placeholder,el.getAttribute('aria-label'),el.getAttribute('data-placeholder'),
+                        el.labels && el.labels[0] && el.labels[0].textContent].join('');
+                    return /点评|评语|评价意见/.test(hints) || /(?:点评|评语|评价意见)[：:＊*（()）必填]{0,8}$/.test(before);
                 });
-                var bestOpt = null, bestOptScore = -Infinity;
-                for (var k = 0; k < options.length; k++) {
-                    var os = getScoreFromElement(options[k]);
-                    if (os !== null && !isNaN(os) && os > bestOptScore) { bestOptScore = os; bestOpt = options[k]; }
-                }
-                if (!bestOpt && options.length > 0) bestOpt = options[options.length - 1];
-                if (bestOpt) { realClick(bestOpt); rated++; await sleep(CONFIG.DELAY_AFTER_CLICK); }
+                if (candidates.length > 1) return {success:false,error:'多个可能的点评框，请手动填写'};
+                if (candidates.length) { fields.add(candidates[0]); found=true; break; }
+                if (scope.querySelectorAll('input[type="radio"]:checked').length > 1) break;
+                scope = scope.parentElement;
             }
+            if (!found) return {success:false,error:'未定位到点评框，请手动填写后提交'};
         }
-
-        if (rated === 0) return { success: false, error: '未找到任何可评分选项' };
-
-        var textareas = document.querySelectorAll('textarea');
-        for (var t = 0; t < textareas.length; t++) {
-            if (isVisible(textareas[t])) {
-                setNativeValue(textareas[t], CONFIG.COMMENT);
-                await sleep(CONFIG.DELAY_AFTER_CLICK);
+        for (var box of fields) {
+            if (!box.isConnected || location.href !== url) return {success:false,error:'点评区已变化'};
+            if (reviewText(box)) continue;
+            box.focus();
+            if (box.matches('textarea,input')) setNativeValue(box, CONFIG.COMMENT);
+            else {
+                box.textContent = CONFIG.COMMENT;
+                box.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:CONFIG.COMMENT}));
+                box.dispatchEvent(new Event('change',{bubbles:true}));
             }
+            box.blur();
+            await sleep(CONFIG.DELAY_AFTER_CLICK);
         }
+        for (var waitIndex=0;waitIndex<10 && !commentsReady(fields);waitIndex++) await sleep(150);
+        if (!commentsReady(fields)) return {success:false,error:'点评未通过校验，请手动检查'};
+        return {success:true,targets:targets,url:url,fields:fields};
+    }
 
-        var checkboxes = document.querySelectorAll('input[type="checkbox"]');
-        for (var c = 0; c < checkboxes.length; c++) {
-            var cb = checkboxes[c];
-            var labelEl = cb.closest('label') || cb.parentElement;
-            var txt = labelEl ? (labelEl.textContent || '').trim() : '';
-            if (/可见|公开|visible/i.test(txt) && cb.checked) {
-                realClick(cb);
-                await sleep(CONFIG.DELAY_AFTER_CLICK);
-            }
-        }
-        return { success: true };
+    function reviewText(box) {
+        return (box.matches('textarea,input') ? box.value : box.textContent).replace(/[\u200b\ufeff]/g,'').trim();
+    }
+    function commentsReady(fields) {
+        return fields && fields.size && Array.from(fields).every(function(box){
+            return box.isConnected && isVisible(box) && reviewText(box) && box.getAttribute('aria-invalid') !== 'true' &&
+                (!box.validity || box.validity.valid) && !(box.minLength > reviewText(box).length);
+        }) && !Array.from(document.querySelectorAll('span,div,p,em,small,label')).some(function(el){
+            return !el.children.length && isVisible(el) && /(?:点评|评语)不能为空/.test(el.textContent.trim());
+        });
     }
 
     // ===================== 弹窗处理 =====================
@@ -562,28 +594,124 @@
     }
 
     // ===================== 提交 / 跳转 =====================
-    async function submitCurrent() {
-        var submitBtn = getVisibleSubmitButton();
-        if (!submitBtn) return { success: false, error: '未找到可见的提交按钮' };
-        realClick(submitBtn);
-        await sleep(CONFIG.DELAY_AFTER_SUBMIT);
-        await dismissModal();
-        return { success: true };
+    var reviewSending = false;
+    var sentReviewControls = new WeakSet();
+    function reviewLabel(el) {
+        return (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.title || '').replace(/\s/g,'');
+    }
+    function reviewEnabled(el) {
+        return isVisible(el) && !el.matches(':disabled,.disabled,.z-dis,[aria-disabled="true"]') &&
+            window.getComputedStyle(el).pointerEvents !== 'none';
+    }
+    var reviewDialogSelector = 'dialog,[role="dialog"],[role="alertdialog"],.u-dialog,.m-dialog,.u-popup,.u-layer,.m-modal,.modal,.m-popover,.m-dialogFunction';
+    function reviewButtons(scope, re) {
+        var list = Array.from(scope.querySelectorAll('button,a,input[type="submit"],input[type="button"],[role="button"],.u-btn,.m-btn,[class*="submit" i],[onclick],div,span'))
+            .filter(function(el){
+                return el.children.length < 10 && (el.textContent || '').length < 90 &&
+                    re.test(reviewLabel(el)) && isVisible(el) &&
+                    (scope !== document || !el.closest(reviewDialogSelector)) &&
+                    (el.matches('button,a,input,[role="button"],.u-btn,.m-btn,[class*="submit" i],[onclick]') ||
+                        window.getComputedStyle(el).cursor === 'pointer');
+            });
+        return list.filter(function(el){return !list.some(function(p){return p!==el && p.contains(el);});});
+    }
+    function reviewSubmitChoices(page,r) {
+        var choices = reviewButtons(document,/^(?:确认|立即)?提交(?:互评|评分|评价|评阅|点评|互评结果|评分结果)?$/);
+        return choices.filter(function(el){
+            if (el.form && !r.targets.every(function(t){return t.form===el.form;})) return false;
+            if (el.closest('nav,header,aside,.m-comment,[role="search"]')) return false;
+            if (/互评|评分|评阅/.test(reviewLabel(el))) return true;
+            if (el.form || page.roots.some(function(root){return root.contains(el);})) return true;
+            // 互评表单底部的独立操作栏
+            if (choices.length!==1 || !Array.from(r.fields).every(function(f){return f.compareDocumentPosition(el)&4;})) return false;
+            var scope=el.parentElement;
+            while(scope && scope!==document.body && !r.targets.every(function(t){return scope.contains(t);})) scope=scope.parentElement;
+            if (!scope || scope===document.body) return false;
+            return !Array.from(scope.querySelectorAll('textarea,input:not([type]),input[type="text"],[contenteditable="true"]'))
+                .some(function(x){return isVisible(x) && !r.fields.has(x) && !x.disabled && !x.readOnly;});
+        });
+    }
+    function reviewFeedback(){
+        return Array.from(document.querySelectorAll('[role="alert"],[role="status"],.u-message,.u-tips,.m-toast,div,span,p,strong,em,h3'))
+            .filter(function(x){return x.children.length<4 && x.textContent.length<100 &&
+                /提交成功|互评成功|评分成功|已成功提交|互评已完成|提交失败|提交出错|点评不能为空|网络异常|请先评分|请填写点评/.test(x.textContent) && isVisible(x);})
+            .map(reviewLabel);
+    }
+    // 成功弹窗、底部操作栏和旧版专用按钮都可能提供下一份入口。
+    function reviewNextButtons() {
+        var label = /^(?:继续|开始|点击|进入|查看|去|互评|评阅|批阅|评价|评审|评|评分|前往|请)*(?:下[一1]份|下一篇)(?:学生)?(?:作业|互评|答卷|作品)?(?:[（(].*?[)）])?[>›»→]*$/;
+        var candidates = Array.from(document.querySelectorAll('.j-gotonext,button,a,[role="button"],input[type="button"],.u-btn,.m-btn,span,div'))
+            .filter(function(el){
+                if (el.children.length>8 || el.textContent.length>60) return false;
+                var dedicated=el.classList.contains('j-gotonext');
+                if (!dedicated && !label.test(reviewLabel(el))) return false;
+                if (dedicated && /下一题|下一页|考试|测验/.test(reviewLabel(el))) return false;
+                return (dedicated || el.matches('button,a,[role="button"],input,.u-btn,.m-btn') ||
+                    window.getComputedStyle(el).cursor==='pointer') && reviewEnabled(el);
+            });
+        return candidates.filter(function(x){return !candidates.some(function(p){return p!==x && p.contains(x);});});
     }
 
-    async function goToNext() {
-        var nextBtn = document.querySelector('.j-gotonext');
-        if (!nextBtn || !isVisible(nextBtn)) {
-            var allBtns = document.querySelectorAll('button, a, div[role="button"]');
-            for (var i = 0; i < allBtns.length; i++) {
-                if (!isVisible(allBtns[i])) continue;
-                if (/下一份|下一题|下一页/.test(allBtns[i].textContent || '')) { nextBtn = allBtns[i]; break; }
+    async function submitCurrent(r) {
+        var fail=function(error){return {success:false,error:error};};
+        if(reviewSending || r.targets.some(function(t){return sentReviewControls.has(t);})) return fail('已尝试提交，请先核对记录');
+        reviewSending=true;
+        try {
+            var btn,choices;
+            for(var i=0;i<25;i++){
+                var page=reviewDetail();
+                if(!page || location.href!==r.url || page.groups.length!==r.targets.length ||
+                    page.groups.some(function(g,k){return g.best!==r.targets[k] || !g.best.checked;})) return fail('评分区已变化，请核对');
+                choices=reviewSubmitChoices(page,r);
+                if(choices.length>1) return fail('有多个提交按钮，请手动确认');
+                if(choices.length===1 && reviewEnabled(choices[0]) && commentsReady(r.fields)){btn=choices[0];break;}
+                await sleep(200);
             }
-        }
-        if (nextBtn && isVisible(nextBtn)) {
-            realClick(nextBtn);
-            await sleep(CONFIG.DELAY_AFTER_SUBMIT);
-            return true;
+            if(!btn) return fail(!commentsReady(r.fields)?'点评校验未通过':choices.length?'提交按钮仍不可用':'未找到明确的互评提交按钮');
+            var dialogs=function(){return Array.from(document.querySelectorAll(reviewDialogSelector)).filter(isVisible);};
+            var existing=new Set(dialogs()), previous=new Set(reviewFeedback()), confirmed=false;
+            r.targets.forEach(function(t){sentReviewControls.add(t);});
+            var oldNext = new Set(reviewNextButtons());
+            btn.click();
+            for(var n=0;n<50;n++){
+                var feedback=reviewFeedback().filter(function(t){return !previous.has(t);});
+                var error=feedback.find(function(t){return /失败|出错|不能为空|网络异常|请先评分|请填写点评/.test(t);});
+                if(error) return fail(error.slice(0,60));
+                var next = reviewNextButtons();
+                if(next.length===1 && !oldNext.has(next[0]) && next[0].classList.contains('j-gotonext') &&
+                    (!btn.isConnected || !reviewEnabled(btn))) return {success:true};
+                if(feedback.some(function(t){return /提交成功|互评成功|评分成功|已成功提交|互评已完成/.test(t);})) return {success:true};
+                var fresh=dialogs().filter(function(d){return !existing.has(d);});
+                if(!confirmed && fresh.length===1 && /(?:确认|确定|是否|真的).{0,12}提交|提交后.{0,12}(?:不可|无法|不能)/.test(reviewLabel(fresh[0])) &&
+                    !/考试|试卷|答卷|测验|删除/.test(reviewLabel(fresh[0]))){
+                    var ok=reviewButtons(fresh[0],/^(确定|确认|提交|确认提交|确定提交|提交互评)$/).filter(reviewEnabled);
+                    if(ok.length===1){confirmed=true;ok[0].click();}
+                }
+                await sleep(200);
+            }
+            return fail('已点击提交，未检测到成功提示，请核对互评记录，勿重复提交');
+        } finally {reviewSending=false;}
+    }
+
+    async function goToNext(r) {
+        var clicked=false, closed=false;
+        for(var i=0;i<30;i++){
+            var page=reviewDetail();
+            if(page && r.targets.every(function(t){return !t.isConnected;}) &&
+                page.groups.every(function(g){return !sentReviewControls.has(g.best);})) return true;
+            if(!clicked && i>=2){
+                var next=reviewNextButtons();
+                if(next.length===1){clicked=true;next[0].click();}
+                else if(!next.length && !closed){
+                    var done=Array.from(document.querySelectorAll(reviewDialogSelector))
+                        .filter(function(d){return isVisible(d) && /提交成功|互评成功|评分成功|已成功提交/.test(reviewLabel(d));});
+                    if(done.length===1){
+                        var close=reviewButtons(done[0],/^(确定|知道了|关闭|好的)$/).filter(reviewEnabled);
+                        if(close.length===1){closed=true;close[0].click();}
+                    }
+                }
+            }
+            await sleep(200);
         }
         return false;
     }
@@ -734,7 +862,7 @@
 
     // ===================== 评分修复主逻辑 =====================
     async function scoreFix() {
-        if (!assertReviewPage()) return;
+        if (!assertReviewPage('list')) return;
         updateStatus('📋 正在检测评分列表...');
 
         var listData = parseScoreList();
@@ -809,9 +937,9 @@
             await returnToList();
             return false;
         }
-        var s = await submitCurrent();
+        var s = await submitCurrent(r);
         if (!s.success) {
-            updateStatus('❌ 提交失败：' + s.error);
+            updateStatus('❌ 提交未确认：' + s.error);
             await returnToList();
             return false;
         }
@@ -858,8 +986,8 @@
         var r = await rateCurrentAssignment();
         if (!r.success) { updateStatus('评分失败：' + r.error); return; }
         updateStatus('正在提交...');
-        var s = await submitCurrent();
-        if (!s.success) { updateStatus('提交失败：' + s.error); return; }
+        var s = await submitCurrent(r);
+        if (!s.success) { updateStatus('提交未确认：' + s.error); return; }
         updateStatus('当前作业互评完成 ✓');
     }
 
@@ -871,14 +999,12 @@
             updateStatus('正在互评第 ' + (success + 1) + '/' + count + ' 份...');
             var r = await rateCurrentAssignment();
             if (!r.success) { updateStatus('第 ' + (success + 1) + ' 份评分失败：' + r.error); return; }
-            var s = await submitCurrent();
-            if (!s.success) { updateStatus('第 ' + (success + 1) + ' 份提交失败：' + s.error); return; }
+            var s = await submitCurrent(r);
+            if (!s.success) { updateStatus('第 ' + (success + 1) + ' 份提交未确认：' + s.error); return; }
             success++;
             if (success >= count) break;
-            var moved = await goToNext();
-            if (!moved) {
-                await sleep(1500);
-                if (!getVisibleSubmitButton()) { updateStatus('已完成 ' + success + ' 份（无更多作业）'); return; }
+            if (!await goToNext(r)) {
+                updateStatus('已提交 '+ success +' 份，未确认下一份，已停止'); return;
             }
         }
         updateStatus('快速互评完成，共 ' + success + ' 份 ✓');
@@ -892,13 +1018,11 @@
             updateStatus('全自动互评中... 已完成 ' + count + ' 份');
             var r = await rateCurrentAssignment();
             if (!r.success) { updateStatus('第 ' + (count + 1) + ' 份评分失败：' + r.error); return; }
-            var s = await submitCurrent();
-            if (!s.success) { updateStatus('第 ' + (count + 1) + ' 份提交失败：' + s.error); return; }
+            var s = await submitCurrent(r);
+            if (!s.success) { updateStatus('第 ' + (count + 1) + ' 份提交未确认：' + s.error); return; }
             count++;
-            var moved = await goToNext();
-            if (!moved) {
-                await sleep(1500);
-                if (!getVisibleSubmitButton()) { updateStatus('全部互评已完成，共 ' + count + ' 份 ✓'); return; }
+            if (!await goToNext(r)) {
+                updateStatus('已提交 '+ count +' 份，未确认下一份，已停止'); return;
             }
         }
         updateStatus('已达安全上限 ' + CONFIG.MAX_ITERATIONS + ' 份，停止');
